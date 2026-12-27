@@ -64,7 +64,7 @@ i_overlay = "9"
 # SVG pictures (Insert ▸ Icons, SVG files): parsed by usvg, drawn by resvg. MIT OR Apache-2.0.
 resvg = { version = "0.51", default-features = false, features = ["system-fonts", "svgz"] }
 quick-xml = "0.41"
-zip = { version = "3", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # ui
 egui = "0.36"

@@ -222,32 +222,50 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Min)));
         cui.set_clip_rect(inner.expand2(vec2(0.0, 3.0)));
         cui.spacing_mut().item_spacing.x = 1.0;
-        let ui = &mut cui;
         let tab = app.ui.tab.clone();
-        match tab.as_str() {
-            "Home" => home(app, ui),
-            "Insert" => insert(app, ui),
-            "Draw" => draw(app, ui),
-            "Design" => design(app, ui),
-            "Transitions" => transitions(app, ui),
-            "Animations" => animations(app, ui),
-            "Slide Show" => slide_show(app, ui),
-            "Record" => record(app, ui),
-            "Review" => review(app, ui),
-            "View" => view(app, ui),
-            "Shape Format" => shape_format(app, ui),
-            "Picture Format" => picture_format(app, ui),
-            "Table Design" => table_design(app, ui),
-            "Layout" => table_layout(app, ui),
-            "Chart Design" => chart_design(app, ui),
-            "SmartArt Design" => smartart_design(app, ui),
-            "Playback" => playback(app, ui),
-            "Slide Master" => slide_master(app, ui),
-            "Handout Master" => handout_master(app, ui),
-            "Notes Master" => notes_master(app, ui),
-            _ => {}
+        // A tab wider than the window scrolls sideways (wheel, trackpad or the scroll bar), so
+        // its last groups stay reachable on narrow windows. The ribbon never scrolls up and down,
+        // so a plain mouse wheel over it scrolls it sideways.
+        let offset_key = egui::Id::new(("ribbon-offset", tab.as_str()));
+        let mut area = egui::ScrollArea::horizontal().id_salt(("ribbon", tab.as_str())).auto_shrink([false, true]);
+        let wheel = if cui.rect_contains_pointer(inner) { cui.input(|i| i.smooth_scroll_delta) } else { egui::Vec2::ZERO };
+        if wheel.x == 0.0 && wheel.y != 0.0 {
+            let offset = cui.data(|d| d.get_temp::<f32>(offset_key)).unwrap_or(0.0);
+            area = area.horizontal_scroll_offset((offset - wheel.y).max(0.0));
         }
+        let out = area.show(&mut cui, |ui| {
+            ui.spacing_mut().item_spacing.x = 1.0;
+            ui.horizontal_top(|ui| ribbon_tab(app, ui, &tab));
+        });
+        cui.data_mut(|d| d.insert_temp(offset_key, out.state.offset.x));
     });
+}
+
+/// The groups of the ribbon tab `tab`, left to right.
+fn ribbon_tab(app: &mut SlideApp, ui: &mut Ui, tab: &str) {
+    match tab {
+        "Home" => home(app, ui),
+        "Insert" => insert(app, ui),
+        "Draw" => draw(app, ui),
+        "Design" => design(app, ui),
+        "Transitions" => transitions(app, ui),
+        "Animations" => animations(app, ui),
+        "Slide Show" => slide_show(app, ui),
+        "Record" => record(app, ui),
+        "Review" => review(app, ui),
+        "View" => view(app, ui),
+        "Shape Format" => shape_format(app, ui),
+        "Picture Format" => picture_format(app, ui),
+        "Table Design" => table_design(app, ui),
+        "Layout" => table_layout(app, ui),
+        "Chart Design" => chart_design(app, ui),
+        "SmartArt Design" => smartart_design(app, ui),
+        "Playback" => playback(app, ui),
+        "Slide Master" => slide_master(app, ui),
+        "Handout Master" => handout_master(app, ui),
+        "Notes Master" => notes_master(app, ui),
+        _ => {}
+    }
 }
 
 fn big(app: &mut SlideApp, ui: &mut Ui, icon: Icon, label: &str, id: &str, p: Value) {
