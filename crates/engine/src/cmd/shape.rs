@@ -1111,10 +1111,14 @@ fn picture_reset(s: &mut Session, p: &Value) -> Result<Value> {
 fn picture_change(s: &mut Session, p: &Value) -> Result<Value> {
     let (name, bytes) = super::insert::media_bytes(p, "picture.change")?;
     let ct = super::insert::content_type(&name, &bytes);
-    let media = s.edit(|doc, _| doc.add_media(&name, ct, bytes).ok_or_else(|| bad("picture.change", NO_ID_SPACE)))?;
+    if !ct.starts_with("image/") || deckcraft_render::decode_image(&bytes).is_none() {
+        return Err(bad("picture.change", format!("{name}: the picture can't be read")));
+    }
+    let (media, svg) = s.edit(|doc, _| super::insert::add_picture_media(doc, &name, ct, bytes, "picture.change"))?;
     edit_shapes(s, p, "picture.change", |sh| {
         if let deckcraft_model::ShapeKind::Picture { fill } = &mut sh.kind {
             fill.media = media;
+            fill.svg = svg;
             fill.crop = [0.0; 4];
             fill.artistic = None;
         }

@@ -4072,3 +4072,96 @@ fn a_shape_in_front_of_edited_text_takes_the_click() {
     let st = s.doc().unwrap();
     assert!(st.selection.text.as_ref().is_none_or(|t| t.shape.0 as u64 != tb), "the click on the member in front left the text: {:?}", st.selection);
 }
+
+#[test]
+fn svg_pictures_keep_the_svg_with_a_png_fallback() {
+    use deckcraft_model::ShapeKind;
+    // 40 × 20: left half red, right half blue.
+    const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="20" height="20" fill="#f00"/><rect x="20" width="20" height="20" fill="#00f"/></svg>"##;
+    let mut s = Session::with_new();
+    s.execute("slide.new", &json!({"layout": "blank"})).unwrap();
+    s.execute("insert.picture", &json!({"name": "icon.svg", "data": cmd::base64_encode(SVG.as_bytes())})).unwrap();
+    let fill = |s: &Session| match &s.doc().unwrap().selected_shapes()[0].kind {
+        ShapeKind::Picture { fill } => fill.clone(),
+        k => panic!("{k:?}"),
+    };
+    let f = fill(&s);
+    let doc = &s.doc().unwrap().doc;
+    let svg = doc.media(f.svg.expect("the SVG is kept")).unwrap();
+    assert_eq!((svg.content_type.as_str(), svg.data.as_slice()), ("image/svg+xml", SVG.as_bytes()));
+    // The picture itself is a PNG drawn from the SVG, at the SVG's proportions.
+    let png = doc.media(f.media).unwrap();
+    assert_eq!(png.content_type, "image/png");
+    let fallback = image::load_from_memory(&png.data).unwrap().to_rgba8();
+    assert_eq!(fallback.width(), 2 * fallback.height());
+    assert_eq!(fallback.get_pixel(1, 1).0, [255, 0, 0, 255]);
+    // Sized like the SVG (40 × 20 px = 30 × 15 pt).
+    let x = s.doc().unwrap().selected_shapes()[0].xfrm.unwrap();
+    assert_eq!((x.w, x.h), (30.0, 15.0));
+
+    // The slide draws the SVG, not the fallback: give the fallback other pixels and look.
+    let mut pres = s.doc().unwrap().doc.as_ref().clone();
+    let green = {
+        let mut b = Vec::new();
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([0, 255, 0, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png)
+            .unwrap();
+        b
+    };
+    pres.media.iter_mut().find(|m| m.id == f.media).unwrap().data = std::sync::Arc::new(green);
+    let idx = pres.slides.iter().position(|sl| sl.shapes.iter().any(|sh| matches!(sh.kind, ShapeKind::Picture { .. }))).unwrap();
+    let opts = deckcraft_render::RenderOpts { scale: 1.0, ..Default::default() };
+    let rendered = deckcraft_render::render_slide(&pres, idx, &opts);
+    let (img, w) = (rendered.to_straight(), rendered.width as usize);
+    let at = |x: f64, y: f64| {
+        let i = (y.round() as usize * w + x.round() as usize) * 4;
+        [img[i], img[i + 1], img[i + 2]]
+    };
+    assert_eq!(at(x.x + 7.5, x.y + 7.5), [255, 0, 0]);
+    assert_eq!(at(x.x + 22.5, x.y + 7.5), [0, 0, 255]);
+
+    // PPTX: the PNG is the blip and the SVG rides in `asvg:svgBlip`, as PowerPoint writes it.
+    let bytes = cmd::file::save_bytes(&s.doc().unwrap().doc, "pptx").unwrap();
+    let slide_xml = {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        let mut x = String::new();
+        std::io::Read::read_to_string(&mut z.by_name(&format!("ppt/slides/slide{}.xml", idx + 1)).unwrap(), &mut x).unwrap();
+        x
+    };
+    assert!(slide_xml.contains("{96DAC541-7B7A-43D3-8B79-37D633B846F1}") && slide_xml.contains("asvg:svgBlip"), "{slide_xml}");
+    for format in ["pptx", "deckcraft"] {
+        let bytes = cmd::file::save_bytes(&s.doc().unwrap().doc, format).unwrap();
+        let mut t = Session::new();
+        t.execute("file.openBytes", &json!({"name": format!("a.{format}"), "data": cmd::base64_encode(&bytes)})).unwrap();
+        let back = t
+            .doc()
+            .unwrap()
+            .doc
+            .slides
+            .iter()
+            .flat_map(|sl| sl.shapes.iter())
+            .find_map(|sh| match &sh.kind {
+                ShapeKind::Picture { fill } => Some(fill.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let tdoc = &t.doc().unwrap().doc;
+        assert_eq!(tdoc.media(back.svg.expect(format)).unwrap().data.as_slice(), SVG.as_bytes(), "{format}");
+        assert_eq!(tdoc.media(back.media).unwrap().content_type, "image/png", "{format}");
+    }
+
+    // Change Picture to a PNG drops the SVG; back to an SVG keeps one again.
+    let red = {
+        let mut b = Vec::new();
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png)
+            .unwrap();
+        b
+    };
+    s.execute("picture.change", &json!({"name": "r.png", "data": cmd::base64_encode(&red)})).unwrap();
+    assert!(fill(&s).svg.is_none());
+    s.execute("picture.change", &json!({"name": "i.svg", "data": cmd::base64_encode(SVG.as_bytes())})).unwrap();
+    assert!(fill(&s).svg.is_some());
+    // A broken SVG is refused, not stored.
+    assert!(s.execute("insert.picture", &json!({"name": "bad.svg", "data": cmd::base64_encode(b"<svg><broken")})).is_err());
+}
