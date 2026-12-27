@@ -374,15 +374,33 @@ pub fn content_type(name: &str, bytes: &[u8]) -> &'static str {
 
 /// Natural size of an image in points (96 dpi), fitted inside the slide.
 fn fitted(s: &Session, bytes: &[u8]) -> (f64, f64) {
-    let (w, h) = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()
-        .and_then(|r| r.into_dimensions().ok())
-        .map(|(w, h)| (w as f64 * 0.75, h as f64 * 0.75))
-        .unwrap_or((288.0, 216.0));
+    let (w, h) = deckcraft_render::picture_natural_size(bytes).map(|(w, h)| (w * 0.75, h * 0.75)).unwrap_or((288.0, 216.0));
     let size = s.active().map(|d| d.doc.slide_size).unwrap_or(deckcraft_model::defaults::WIDE);
     let k = (size.width * 0.9 / w.max(1.0)).min(size.height * 0.9 / h.max(1.0)).min(1.0);
     (w * k, h * k)
+}
+
+/// Store a picture's bytes. An SVG is stored as itself plus a PNG fallback drawn from it, which
+/// becomes the picture's `media` (what programs without SVG show, as PowerPoint saves Insert ▸
+/// Icons); the SVG is returned as the second id.
+pub(crate) fn add_picture_media(
+    doc: &mut deckcraft_model::Presentation,
+    name: &str,
+    ct: &str,
+    bytes: Vec<u8>,
+    cmd: &str,
+) -> Result<(deckcraft_model::MediaId, Option<deckcraft_model::MediaId>)> {
+    if ct != "image/svg+xml" {
+        return Ok((doc.add_media(name, ct, bytes).ok_or_else(|| bad(cmd, NO_ID_SPACE))?, None));
+    }
+    let img = deckcraft_render::decode_image(&bytes).ok_or_else(|| bad(cmd, format!("{name}: the SVG can't be read")))?;
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|_| bad(cmd, format!("{name}: the SVG's fallback picture couldn't be made")))?;
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    let svg = doc.add_media(name, ct, bytes).ok_or_else(|| bad(cmd, NO_ID_SPACE))?;
+    let fallback = doc.add_media(&format!("{stem}.png"), "image/png", png).ok_or_else(|| bad(cmd, NO_ID_SPACE))?;
+    Ok((fallback, Some(svg)))
 }
 
 fn picture(s: &mut Session, p: &Value) -> Result<Value> {
@@ -391,7 +409,7 @@ fn picture(s: &mut Session, p: &Value) -> Result<Value> {
     if !ct.starts_with("image/") {
         return Err(bad("insert.picture", format!("{name} is not a picture")));
     }
-    if ct != "image/svg+xml" && deckcraft_render::decode_image(&bytes).is_none() {
+    if deckcraft_render::decode_image(&bytes).is_none() {
         return Err(EngineError::Other(format!("{name}: the picture can't be read")));
     }
     let (w, h) = fitted(s, &bytes);
@@ -426,10 +444,10 @@ fn picture(s: &mut Session, p: &Value) -> Result<Value> {
         }
         _ => [0.0; 4],
     };
-    let media = s.edit(|doc, _| doc.add_media(&name, ct, bytes).ok_or_else(|| bad("insert.picture", NO_ID_SPACE)))?;
+    let (media, svg) = s.edit(|doc, _| add_picture_media(doc, &name, ct, bytes, "insert.picture"))?;
     let shape = Shape {
         xfrm: Some(rect),
-        kind: ShapeKind::Picture { fill: PictureFill { media, crop, ..Default::default() } },
+        kind: ShapeKind::Picture { fill: PictureFill { media, crop, svg, ..Default::default() } },
         descr: name.clone(),
         ..Default::default()
     };

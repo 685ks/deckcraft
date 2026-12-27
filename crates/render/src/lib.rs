@@ -28,6 +28,7 @@ mod pathgrad;
 mod placed;
 mod radar;
 mod ramp;
+mod svg;
 mod table;
 mod transition;
 mod warp;
@@ -50,7 +51,7 @@ use vello_cpu::{RenderContext, Resources, peniko};
 
 pub use deckcraft_anim::{transition_frame, transition_layers, uses_slide_parts};
 pub use extent::{Region, TILE, layout_extent, pasteboard_region, slide_extent};
-pub use images::{decode as decode_image, gif_frame};
+pub use images::{decode as decode_image, gif_frame, natural_size as picture_natural_size};
 pub use morph_path::PathMorph;
 pub use morph_text::TextMorph;
 pub use placed::{Placed, PlacedLink, PlacedShape, PlacedText, place_master_texts, place_slide, text_outline};

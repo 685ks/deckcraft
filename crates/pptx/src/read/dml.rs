@@ -137,6 +137,12 @@ pub fn blip_fill(imp: &mut Imp, part: &Part, bf: &El) -> Option<PictureFill> {
     {
         pf.artistic = Some(deckcraft_model::style::Artistic { effect, original });
     }
+    if let Some(svg) = blip.and_then(|b| b.child("extLst")).and_then(|x| x.find("svgBlip"))
+        && let Some(m) = media_ref(imp, part, svg)
+        && m != pf.media
+    {
+        pf.svg = Some(m);
+    }
     if let Some(b) = blip {
         for e in b.elements() {
             match e.local() {
