@@ -41,6 +41,19 @@ fn run_font(h: &Harness<'_, SlideApp>) -> Option<String> {
 #[test]
 fn ribbon_button_opens_the_dialog_and_replaces() {
     let mut h = harness();
+    // At 1400 points the Home tab is wider than the window: its Editing group is reached by
+    // scrolling the ribbon with the mouse wheel.
+    h.get_by_label("Paste").hover();
+    h.run_steps(1);
+    for _ in 0..4 {
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -200.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(2);
+    }
     h.get_by_label("Replace Fonts…").click();
     h.run_steps(3);
     assert_eq!(h.state().dialog.as_ref().map(|d| d.id.as_str()), Some("replaceFonts"));
